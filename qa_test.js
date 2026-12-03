@@ -1,0 +1,60 @@
+const fs=require('fs');
+const vm=require('vm');
+const html=fs.readFileSync(__dirname+'/index.html','utf8');
+const api=fs.readFileSync(__dirname+'/api/verify.js','utf8');
+let passed=0,failed=0;
+function test(name,fn){try{fn();console.log('PASS',name);passed++}catch(e){console.error('FAIL',name,e.message);failed++}}
+function assert(x,m){if(!x)throw new Error(m||'assertion failed')}
+const start=html.indexOf('function checkSpeech(text,full=false){');
+const end=html.indexOf('\nfunction startListening(){',start);
+assert(start>=0&&end>start,'checker function found');
+const checker=html.slice(start,end)+'\nthis.checkSpeech=checkSpeech;';
+const ctx={};vm.runInNewContext(checker,ctx);const check=ctx.checkSpeech;
+
+test('all four original image assets are present',()=>{for(const n of ['park','street','art','camp'])assert(fs.existsSync(__dirname+`/assets/${n}.webp`),n+' missing')});
+test('app points to all four original full-resolution images',()=>{for(const n of ['park','street','art','camp'])assert(html.includes(`/assets/${n}.webp`),n+' path missing')});
+test('low-resolution AVIF references removed',()=>assert(!html.includes('/assets/park.avif')&&!html.includes('/assets/street.avif')));
+test('three selectable themes exist',()=>{for(const t of ['midnight','paper','ocean'])assert(html.includes(`value="${t}"`)||html.includes(`data-theme="${t}"`),t+' theme missing')});
+test('Ma’am mock tab exists',()=>assert(html.includes('id:"teacher"')&&html.includes('renderTeacher()')));
+test('teacher flows cover all four images',()=>{for(const id of ['park','street','art','camp'])assert(html.includes(`${id}:[`),id+' flow missing')});
+test('park background pin includes lampposts',()=>assert(html.includes('id:"lampposts"')));
+test('speech result handler updates DOM without whole-page render',()=>{const i=html.indexOf('recognition.onresult=');const j=html.indexOf('recognition.onerror=',i);const part=html.slice(i,j);assert(part.includes('updateLiveUI()')&&!part.includes('render()'))});
+test('projector timer updates small DOM nodes, not the whole app',()=>{const i=html.indexOf('timerInterval=setInterval(');const j=html.indexOf('function stopProjector',i);assert(i>=0&&j>i&&!html.slice(i,j).includes('renderProjector()'))});
+test('companion speech path avoids full rerender',()=>{const i=html.indexOf('function handleSync');const j=html.indexOf('\n',i);const part=html.slice(i,j);assert(part.includes('updateLiveUI()')&&!part.includes('if(state.tab==="practice")render()'))});
+test('old unconditional XP function removed',()=>assert(!html.includes('function awardPractice()')));
+test('XP only awarded after AI verdict gate',()=>assert(html.includes('data.verdict==="correct"&&data.meaning_ok===true&&data.grammar_ok===true')));
+test('no AI result means no automatic Right state',()=>assert(html.includes('AI checker is not connected')&&html.includes('No score is given until verification finishes')));
+test('mic permission fallback copy exists',()=>assert(html.includes('Microphone permission is blocked')&&html.includes('type your answer')));
+test('Space shortcut supports practice and teacher modes',()=>assert(html.includes('state.tab==="practice"||state.tab==="teacher"')));
+test('assignment folder still excludes Park and contains three pictures',()=>assert(html.includes('["street","art","camp"]')));
+test('no AI-generated assignment paragraph is provided',()=>assert(html.includes('No copy-paste paragraphs')&&html.includes('Word bank')));
+test('semantic verification endpoint is wired',()=>assert(html.includes('fetch("/api/verify"')));
+test('server API supports Vercel OIDC and local AI Gateway API key auth',()=>assert(api.includes('process.env.AI_GATEWAY_API_KEY')&&api.includes('process.env.VERCEL_OIDC_TOKEN')&&api.includes('503')));
+test('server API uses OpenAI GPT-4.1 mini through AI Gateway',()=>assert(api.includes('openai/gpt-4.1-mini')&&api.includes('ai-gateway.vercel.sh')));
+test('server API requests strict structured output',()=>assert(api.includes('type: "json_schema"')&&api.includes('strict: true')));
+test('server API accepts paraphrases and separates meaning from grammar',()=>assert(api.includes('Accept a natural paraphrase')&&api.includes('Judge meaning and grammar separately')));
+test('server API has request-size limits',()=>assert(api.includes('slice(0, 1800')&&api.includes('slice(0, 24')));
+test('server API has rate limiting',()=>assert(api.includes('MAX_REQUESTS = 24')&&api.includes('429')));
+test('server API has timeout',()=>assert(api.includes('18_000')&&api.includes('AbortError')));
+test('server API does not persist transcripts',()=>assert(api.includes('Cache-Control')&&api.includes('no-store')&&!api.includes('localStorage')));
+test('Vercel function max duration configured',()=>assert(fs.readFileSync(__dirname+'/vercel.json','utf8').includes('maxDuration')));
+test('JavaScript app parses',()=>{require('child_process').execFileSync('node',['--check',__dirname+'/app.js'])});
+test('serverless function parses',()=>{require('child_process').execFileSync('node',['--check',__dirname+'/api/verify.js'])});
+// Rule-level unit tests: no AI positive is emitted by this local checker.
+test('missing IS is flagged for one person',()=>assert(check('Laura riding a pink bicycle').some(x=>x.title==='Missing IS')));
+test('correct IS is not flagged',()=>assert(!check('Laura is riding a pink bicycle').some(x=>x.title==='Missing IS')));
+test('IS is flagged for plural pair',()=>assert(check('Jim and Beth is talking').some(x=>x.title==='Use ARE for two or more')));
+test('ARE is accepted for plural pair',()=>assert(!check('Jim and Beth are talking').some(x=>x.title==='Use ARE for two or more')));
+test('HIS is flagged for Rosie',()=>assert(check('Rosie is walking with his grey dog').some(x=>x.title==='Check HER / HIS')));
+test('HER is accepted for Rosie',()=>assert(!check('Rosie is walking with her grey dog').some(x=>x.title==='Check HER / HIS')));
+test('above a carpet is flagged',()=>assert(check('Tom and Nia are sitting above a carpet').some(x=>x.title==='Wrong preposition')));
+test('on a mat is accepted',()=>assert(!check('Tom and Nia are sitting on a mat').some(x=>x.title==='Wrong preposition')));
+test('taking a coffee is flagged',()=>assert(check('He is taking a coffee').some(x=>x.title==='Natural coffee phrase')));
+test('drinking a cup of coffee is accepted',()=>assert(!check('He is drinking a cup of coffee').some(x=>x.title==='Natural coffee phrase')));
+test('full-description mode flags missing background details',()=>assert(check('In this picture I see Laura.',true).some(x=>x.title==='Background detail not mentioned')));
+
+test('interim speech updates companion display before final recognition',()=>{const i=html.indexOf('recognition.onresult=');const j=html.indexOf('recognition.onerror=',i);const part=html.slice(i,j);assert(part.includes('sendSync({type:"speech",text:state.transcript,interim:state.interim})')&&part.indexOf('sendSync')>part.indexOf('state.interim=interim'))});
+test('stopping the mic preserves the final interim words',()=>assert(html.includes('if(state.interim)state.transcript=(state.transcript+" "+state.interim).trim()')));
+test('AI verifier uses a visible loading state before returning feedback',()=>assert(html.includes('new Promise(r=>setTimeout(r,1100))')&&html.includes('state.verifying=true')));
+console.log(`\nQA result: ${passed} passed, ${failed} failed`);
+process.exitCode=failed?1:0;
