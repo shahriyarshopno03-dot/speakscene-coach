@@ -61,8 +61,19 @@ module.exports = async function handler(req, res) {
   if (req.method !== "POST") return json(res, 405, { error: "Use POST for speech verification." });
   if (rateLimited(req)) return json(res, 429, { error: "Too many checks in one minute. Wait a little and try again." });
 
-  const apiKey = process.env.AI_GATEWAY_API_KEY || process.env.VERCEL_OIDC_TOKEN;
-  if (!apiKey) return json(res, 503, { error: "Vercel AI Gateway authentication is unavailable. Enable Vercel OIDC or configure AI_GATEWAY_API_KEY." });
+  // Vercel Functions provide the short-lived OIDC token on each request header.
+  // process.env.VERCEL_OIDC_TOKEN is mainly available during builds/local development.
+  const oidcHeader = req.headers && req.headers["x-vercel-oidc-token"];
+  const oidcToken = Array.isArray(oidcHeader) ? oidcHeader[0] : oidcHeader;
+  const apiKey = process.env.AI_GATEWAY_API_KEY || oidcToken || process.env.VERCEL_OIDC_TOKEN;
+
+  // Safe health check: report only whether auth is present, never return the token.
+  if (req.method === "GET") {
+    return json(res, 200, { ok: true, gatewayAuth: apiKey ? "available" : "missing" });
+  }
+  if (req.method !== "POST") return json(res, 405, { error: "Use POST for speech verification." });
+  if (rateLimited(req)) return json(res, 429, { error: "Too many checks in one minute. Wait a little and try again." });
+  if (!apiKey) return json(res, 503, { error: "AI Gateway authentication is missing. Vercel OIDC or AI_GATEWAY_API_KEY is required." });
 
   let body = req.body;
   if (typeof body === "string") {

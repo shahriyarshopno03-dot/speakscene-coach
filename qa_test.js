@@ -15,6 +15,7 @@ test('all four original image assets are present',()=>{for(const n of ['park','s
 test('app points to all four original full-resolution images',()=>{for(const n of ['park','street','art','camp'])assert(html.includes(`/assets/${n}.webp`),n+' path missing')});
 test('low-resolution AVIF references removed',()=>assert(!html.includes('/assets/park.avif')&&!html.includes('/assets/street.avif')));
 test('three selectable themes exist',()=>{for(const t of ['midnight','paper','ocean'])assert(html.includes(`value="${t}"`)||html.includes(`data-theme="${t}"`),t+' theme missing')});
+test('new installs use the redesigned light theme and do not inherit the old dark preference',()=>assert(app.includes('speakscene-theme-v3')&&app.includes('||"paper"')&&app.includes('theme:"paper"')));
 test('Ma’am mock tab exists',()=>assert(html.includes('id:"teacher"')&&html.includes('renderTeacher()')));
 test('teacher flows cover all four images',()=>{for(const id of ['park','street','art','camp'])assert(html.includes(`${id}:[`),id+' flow missing')});
 test('park background pin includes lampposts',()=>assert(html.includes('id:"lampposts"')));
@@ -29,7 +30,7 @@ test('Space shortcut supports practice and teacher modes',()=>assert(html.includ
 test('assignment folder still excludes Park and contains three pictures',()=>assert(html.includes('["street","art","camp"]')));
 test('no AI-generated assignment paragraph is provided',()=>assert(html.includes('No copy-paste paragraphs')&&html.includes('Word bank')));
 test('semantic verification endpoint is wired',()=>assert(html.includes('fetch("/api/verify"')));
-test('server API supports Vercel OIDC and local AI Gateway API key auth',()=>assert(api.includes('process.env.AI_GATEWAY_API_KEY')&&api.includes('process.env.VERCEL_OIDC_TOKEN')&&api.includes('503')));
+test('server API supports Vercel Function OIDC header and AI Gateway API key auth',()=>assert(api.includes('req.headers["x-vercel-oidc-token"]')&&api.includes('process.env.AI_GATEWAY_API_KEY')&&api.includes('process.env.VERCEL_OIDC_TOKEN')&&api.includes('gatewayAuth')&&api.includes('503')));
 test('server API uses OpenAI GPT-4.1 mini through AI Gateway',()=>assert(api.includes('openai/gpt-4.1-mini')&&api.includes('ai-gateway.vercel.sh')));
 test('server API requests strict structured output',()=>assert(api.includes('type: "json_schema"')&&api.includes('strict: true')));
 test('server API accepts paraphrases and separates meaning from grammar',()=>assert(api.includes('Accept a natural paraphrase')&&api.includes('Judge meaning and grammar separately')));
