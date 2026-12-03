@@ -58,7 +58,7 @@ node --check api/verify.js
 node qa_test.js
 ```
 
-The QA script currently reports 43 passing assertions.
+The QA script covers image assets, responsive practice flows, microphone behavior, grammar rules, AI verification gates and Gemini fallback behavior. Run `node qa_test.js` to see the current result.
 
 ## AI verifier setup (recommended free-tier route)
 

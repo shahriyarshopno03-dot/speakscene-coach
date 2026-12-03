@@ -25,13 +25,13 @@ test('projector timer updates small DOM nodes, not the whole app',()=>{const i=h
 test('companion speech path avoids full rerender',()=>{const i=html.indexOf('function handleSync');const j=html.indexOf('\n',i);const part=html.slice(i,j);assert(part.includes('updateLiveUI()')&&!part.includes('if(state.tab==="practice")render()'))});
 test('old unconditional XP function removed',()=>assert(!html.includes('function awardPractice()')));
 test('XP only awarded after AI verdict gate',()=>assert(html.includes('data.verdict==="correct"&&data.meaning_ok===true&&data.grammar_ok===true')));
-test('no AI result means no automatic Right state',()=>assert(html.includes('AI checker is not connected')&&html.includes('No score is given until verification finishes')));
+test('no AI result means no automatic Right state',()=>assert(app.includes('data.verdict==="correct"&&data.meaning_ok===true&&data.grammar_ok===true')&&app.includes('state.lastVerification?.verdict==="unavailable"')));
 test('mic permission fallback copy exists',()=>assert(html.includes('Microphone permission is blocked')&&html.includes('type your answer')));
 test('Space shortcut supports practice and teacher modes',()=>assert(html.includes('state.tab==="practice"||state.tab==="teacher"')));
 test('assignment folder still excludes Park and contains three pictures',()=>assert(html.includes('["street","art","camp"]')));
 test('no AI-generated assignment paragraph is provided',()=>assert(html.includes('No copy-paste paragraphs')&&html.includes('Word bank')));
 test('semantic verification endpoint is wired',()=>assert(html.includes('fetch("/api/verify"')));
-test('server API supports Vercel Function OIDC header and AI Gateway API key auth',()=>assert(api.includes('req.headers["x-vercel-oidc-token"]')&&api.includes('process.env.AI_GATEWAY_API_KEY')&&api.includes('process.env.VERCEL_OIDC_TOKEN')&&api.includes('gatewayAuth')&&api.includes('503')));
+test('server API supports Vercel Function OIDC header and AI Gateway API key auth',()=>assert(api.includes('req.headers["x-vercel-oidc-token"]')&&api.includes('process.env.AI_GATEWAY_API_KEY')&&api.includes('process.env.VERCEL_OIDC_TOKEN')&&api.includes('const provider =')&&api.includes('503')));
 test('GET health check is evaluated before the POST-only method guard',()=>{const g=api.indexOf('if (req.method === "GET")');const p=api.indexOf('if (req.method !== "POST")');assert(g>=0&&p>g,'GET health route must run before the POST-only guard')});
 test('Vercel request OIDC takes priority over a possibly stale API key',()=>assert(api.includes('const apiKey = oidcToken || envOidcToken || process.env.AI_GATEWAY_API_KEY')&&api.includes('authMethod')));
 test('server API uses OpenAI GPT-4.1 mini through AI Gateway',()=>assert(api.includes('openai/gpt-4.1-mini')&&api.includes('ai-gateway.vercel.sh')));
@@ -60,10 +60,8 @@ test('full-description mode flags missing background details',()=>assert(check('
 test('interim speech updates companion display before final recognition',()=>{const i=html.indexOf('recognition.onresult=');const j=html.indexOf('recognition.onerror=',i);const part=html.slice(i,j);assert(part.includes('sendSync({type:"speech",text:state.transcript,interim:state.interim})')&&part.indexOf('sendSync')>part.indexOf('state.interim=interim'))});
 test('stopping the mic preserves the final interim words',()=>assert(html.includes('if(state.interim)state.transcript=(state.transcript+" "+state.interim).trim()')));
 test('AI verifier uses a visible loading state before returning feedback',()=>assert(html.includes('new Promise(r=>setTimeout(r,1100))')&&html.includes('state.verifying=true')));
-console.log(`\nQA result: ${passed} passed, ${failed} failed`);
-process.exitCode=failed?1:0;
 test('short answers are stopped before an API request and are not marked as disconnected',()=>assert(app.includes('if(textToCheck.length<3)')&&app.includes('verdict:"unclear"')&&app.includes('শুধু “Hi” যথেষ্ট নয়')));
-test('HTTP 400 input validation is shown as unclear, not unavailable',()=>assert(app.includes('if(response.status===400){data={verdict:"unclear"')&&api.includes('code: "TRANSCRIPT_TOO_SHORT"')));
+test('HTTP 400 input validation is shown as unclear, not unavailable',()=>assert(app.includes('response.status===400&&errorCode==="TRANSCRIPT_TOO_SHORT"')&&api.includes('code: "TRANSCRIPT_TOO_SHORT"')));
 test('generic checker failures no longer claim the checker is disconnected',()=>assert(app.includes('Online checker could not complete this check')&&!app.includes('AI checker is not connected')));
 test('teacher status exits loading after a failed verification',()=>assert(app.includes('else if(state.lastVerification?.verdict==="unclear")status.textContent=')&&app.includes('else if(state.lastVerification?.verdict==="unavailable")status.textContent='));
 test('Gemini direct API is preferred when GEMINI_API_KEY is configured',()=>assert(api.includes('const geminiApiKey = process.env.GEMINI_API_KEY')&&api.includes('generativelanguage.googleapis.com/v1beta/interactions')));
@@ -78,3 +76,6 @@ test("Gemini retries transient overload, quota and server failures",()=>assert(a
 test("Each Gemini model attempt has a bounded timeout",()=>assert(api.includes("5_500")&&api.includes("attemptController.abort()")));
 test("No XP is awarded when every Gemini model is unavailable",()=>assert(app.includes('data.verdict==="correct"&&data.meaning_ok===true&&data.grammar_ok===true')&&api.includes("GEMINI_MODELS_BUSY")));
 test("Production inline app contains the same fallback-aware feedback as app.js",()=>assert(html.includes(app)));
+
+console.log(`\nQA result: ${passed} passed, ${failed} failed`);
+process.exitCode=failed?1:0;
