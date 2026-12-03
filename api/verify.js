@@ -94,7 +94,7 @@ module.exports = async function handler(req, res) {
     message: String(x?.message || "").slice(0, 240)
   })) : [];
 
-  if (!transcript || transcript.length < 3) return json(res, 400, { error: "Please provide a complete spoken sentence." });
+  if (!transcript || transcript.length < 3) return json(res, 400, { code: "TRANSCRIPT_TOO_SHORT", error: "Please provide a complete spoken sentence." });
   if (!target) return json(res, 400, { error: "The speaking target is missing." });
 
   const system = `You are a strict but kind Remedial English speaking examiner for a university beginner. Your task is to evaluate a student's speech transcript against the supplied classroom picture facts and the requested speaking target.

@@ -61,3 +61,7 @@ test('stopping the mic preserves the final interim words',()=>assert(html.includ
 test('AI verifier uses a visible loading state before returning feedback',()=>assert(html.includes('new Promise(r=>setTimeout(r,1100))')&&html.includes('state.verifying=true')));
 console.log(`\nQA result: ${passed} passed, ${failed} failed`);
 process.exitCode=failed?1:0;
+test('short answers are stopped before an API request and are not marked as disconnected',()=>assert(app.includes('if(textToCheck.length<3)')&&app.includes('verdict:"unclear"')&&app.includes('শুধু “Hi” যথেষ্ট নয়')));
+test('HTTP 400 input validation is shown as unclear, not unavailable',()=>assert(app.includes('if(response.status===400){data={verdict:"unclear"')&&api.includes('code: "TRANSCRIPT_TOO_SHORT"')));
+test('generic checker failures no longer claim the checker is disconnected',()=>assert(app.includes('Online checker could not complete this check')&&!app.includes('AI checker is not connected')));
+test('teacher status exits loading after a failed verification',()=>assert(app.includes('else if(state.lastVerification?.verdict==="unclear")status.textContent=')&&app.includes('else if(state.lastVerification?.verdict==="unavailable")status.textContent='));
