@@ -58,16 +58,13 @@ function rateLimited(req) {
 }
 
 module.exports = async function handler(req, res) {
-  if (req.method !== "POST") return json(res, 405, { error: "Use POST for speech verification." });
-  if (rateLimited(req)) return json(res, 429, { error: "Too many checks in one minute. Wait a little and try again." });
-
   // Vercel Functions provide the short-lived OIDC token on each request header.
   // process.env.VERCEL_OIDC_TOKEN is mainly available during builds/local development.
   const oidcHeader = req.headers && req.headers["x-vercel-oidc-token"];
   const oidcToken = Array.isArray(oidcHeader) ? oidcHeader[0] : oidcHeader;
   const apiKey = process.env.AI_GATEWAY_API_KEY || oidcToken || process.env.VERCEL_OIDC_TOKEN;
 
-  // Safe health check: report only whether auth is present, never return the token.
+  // Safe health check: report only whether a credential is present; never return the token.
   if (req.method === "GET") {
     return json(res, 200, { ok: true, gatewayAuth: apiKey ? "available" : "missing" });
   }
