@@ -71,7 +71,8 @@ module.exports = async function handler(req, res) {
   const provider = geminiApiKey ? "gemini" : apiKey ? "vercel_ai_gateway" : "none";
   if (req.method === "GET") return json(res, 200, {
     ok: true, configured: provider !== "none", provider, authMethod,
-    model: geminiApiKey ? (process.env.GEMINI_MODEL || "gemini-3.8-flash") : (process.env.AI_GATEWAY_MODEL || "openai/gpt-4.1-mini")
+    model: geminiApiKey ? (process.env.GEMINI_MODEL || "gemini-3.5-flash-lite") : (process.env.AI_GATEWAY_MODEL || "openai/gpt-4.1-mini"),
+    fallbackModels: geminiApiKey ? ["gemini-3.6-flash", "gemini-3.8-flash"] : []
   });
   if (req.method !== "POST") return json(res, 405, { error: "Use POST for speech verification." });
   if (rateLimited(req)) return json(res, 429, { code: "RATE_LIMITED", error: "Too many checks in one minute. Wait a little and try again." });
@@ -139,55 +140,92 @@ Return concise, beginner-friendly Bangla coaching. Give one corrected simple sen
     task: "Compare the student's intended meaning with the target. Accept paraphrases, identify real grammar errors, and return a strict verdict."
   };
 
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 18_000);
   try {
-    let response, payload, raw;
+    let response, payload, raw, usedModel = null;
     if (geminiApiKey) {
-      response = await fetch("https://generativelanguage.googleapis.com/v1beta/interactions", {
-        method: "POST",
-        headers: { "x-goog-api-key": geminiApiKey, "Content-Type": "application/json" },
-        signal: controller.signal,
-        body: JSON.stringify({
-          model: process.env.GEMINI_MODEL || "gemini-3.8-flash",
-          input: JSON.stringify(user),
-          system_instruction: system,
-          store: false,
-          response_format: { type: "text", mime_type: "application/json", schema }
-        })
-      });
-      payload = await response.json().catch(() => ({}));
-      if (!response.ok) {
-        const detail = payload?.error?.message || "Gemini API returned an error.";
-        const code = response.status === 429 ? "GEMINI_RATE_LIMITED" :
-          (response.status === 401 || response.status === 403) ? "GEMINI_AUTH_FAILED" :
-          response.status === 400 ? "GEMINI_REQUEST_REJECTED" : "GEMINI_PROVIDER_ERROR";
-        return json(res, response.status === 429 ? 429 : (response.status === 401 || response.status === 403) ? 503 : 502, { code, error: detail.slice(0, 260) });
-      }
-      raw = payload?.output_text || payload?.steps?.filter(step => step?.type === "model_output")
-        .flatMap(step => step?.content || []).find(part => part?.type === "text")?.text;
-    } else {
-      response = await fetch("https://ai-gateway.vercel.sh/v1/chat/completions", {
-        method: "POST",
-        headers: { "Authorization": `Bearer ${apiKey}`, "Content-Type": "application/json" },
-        signal: controller.signal,
-        body: JSON.stringify({
-          model: process.env.AI_GATEWAY_MODEL || "openai/gpt-4.1-mini",
-          temperature: 0.1, max_tokens: 900,
-          response_format: { type: "json_schema", json_schema: { name: "speaking_verification", strict: true, schema } },
-          messages: [{ role: "system", content: system }, { role: "user", content: JSON.stringify(user) }]
-        })
-      });
-      payload = await response.json().catch(() => ({}));
-      if (!response.ok) {
-        const detail = payload?.error?.message || "The AI verification service returned an error.";
-        const lower = detail.toLowerCase();
-        if (lower.includes("credit card") || lower.includes("free ai gateway credit") || lower.includes("add a credit card")) {
-          return json(res, 402, { code: "BILLING_REQUIRED", error: "Vercel AI Gateway is blocking requests until a credit card is added. To avoid that billing step, add a free-tier GEMINI_API_KEY to this Vercel project instead." });
+      // Prefer the lighter high-throughput model. Retry transient overload/rate-limit
+      // responses with distinct supported Gemini models before reporting failure.
+      const geminiModels = [...new Set([
+        process.env.GEMINI_MODEL || "gemini-3.5-flash-lite",
+        "gemini-3.5-flash-lite",
+        "gemini-3.6-flash",
+        "gemini-3.8-flash"
+      ])];
+      let lastFailure = null;
+      for (let index = 0; index < geminiModels.length; index++) {
+        const model = geminiModels[index];
+        const attemptController = new AbortController();
+        const attemptTimeout = setTimeout(() => attemptController.abort(), 5_500);
+        try {
+          response = await fetch("https://generativelanguage.googleapis.com/v1beta/interactions", {
+            method: "POST",
+            headers: { "x-goog-api-key": geminiApiKey, "Content-Type": "application/json" },
+            signal: attemptController.signal,
+            body: JSON.stringify({
+              model,
+              input: JSON.stringify(user),
+              system_instruction: system,
+              store: false,
+              response_format: { type: "text", mime_type: "application/json", schema }
+            })
+          });
+          payload = await response.json().catch(() => ({}));
+          if (response.ok) {
+            raw = payload?.output_text || payload?.steps?.filter(step => step?.type === "model_output")
+              .flatMap(step => step?.content || []).find(part => part?.type === "text")?.text;
+            if (raw) { usedModel = model; break; }
+            lastFailure = { status: 502, detail: "Gemini returned an empty structured answer." };
+          } else {
+            const detail = payload?.error?.message || "Gemini API returned an error.";
+            lastFailure = { status: response.status, detail };
+            const retryable = [429, 500, 502, 503, 504].includes(response.status) || response.status === 404;
+            if (!retryable) {
+              const code = (response.status === 401 || response.status === 403) ? "GEMINI_AUTH_FAILED" : "GEMINI_REQUEST_REJECTED";
+              return json(res, (response.status === 401 || response.status === 403) ? 503 : 400, { code, error: detail.slice(0, 260) });
+            }
+          }
+        } catch (error) {
+          lastFailure = { status: error?.name === "AbortError" ? 504 : 502, detail: error?.name === "AbortError" ? "This model did not respond before its timeout." : "Gemini network request failed." };
+        } finally {
+          clearTimeout(attemptTimeout);
         }
-        return json(res, response.status === 429 ? 429 : 502, { code: response.status === 429 ? "RATE_LIMITED" : "AI_GATEWAY_ERROR", error: detail.slice(0, 260) });
       }
-      raw = payload?.choices?.[0]?.message?.content;
+      if (!raw) {
+        const status = lastFailure?.status || 503;
+        const code = status === 429 ? "GEMINI_RATE_LIMITED" : "GEMINI_MODELS_BUSY";
+        const message = status === 429
+          ? "Gemini is rate-limiting requests right now. No score or XP was added. Wait about 30 seconds and try again."
+          : "Google's first Gemini model was busy, so SpeakScene tried its backup models too. They are also temporarily unavailable. No score or XP was added. Wait 20–30 seconds and try again.";
+        return json(res, status === 429 ? 429 : 503, { code, error: message, detail: String(lastFailure?.detail || "").slice(0, 180) });
+      }
+    } else {
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 18_000);
+      try {
+        response = await fetch("https://ai-gateway.vercel.sh/v1/chat/completions", {
+          method: "POST",
+          headers: { "Authorization": `Bearer ${apiKey}`, "Content-Type": "application/json" },
+          signal: controller.signal,
+          body: JSON.stringify({
+            model: process.env.AI_GATEWAY_MODEL || "openai/gpt-4.1-mini",
+            temperature: 0.1, max_tokens: 900,
+            response_format: { type: "json_schema", json_schema: { name: "speaking_verification", strict: true, schema } },
+            messages: [{ role: "system", content: system }, { role: "user", content: JSON.stringify(user) }]
+          })
+        });
+        payload = await response.json().catch(() => ({}));
+        if (!response.ok) {
+          const detail = payload?.error?.message || "The AI verification service returned an error.";
+          const lower = detail.toLowerCase();
+          if (lower.includes("credit card") || lower.includes("free ai gateway credit") || lower.includes("add a credit card")) {
+            return json(res, 402, { code: "BILLING_REQUIRED", error: "Vercel AI Gateway is blocking requests until a credit card is added. To avoid that billing step, add a free-tier GEMINI_API_KEY to this Vercel project instead." });
+          }
+          return json(res, response.status === 429 ? 429 : 502, { code: response.status === 429 ? "RATE_LIMITED" : "AI_GATEWAY_ERROR", error: detail.slice(0, 260) });
+        }
+        raw = payload?.choices?.[0]?.message?.content;
+      } finally {
+        clearTimeout(timeout);
+      }
     }
     if (!raw) return json(res, 502, { error: "The AI checker returned an empty answer." });
     let result;
@@ -203,8 +241,6 @@ Return concise, beginner-friendly Bangla coaching. Give one corrected simple sen
     return json(res, 200, result);
   } catch (error) {
     const message = error?.name === "AbortError" ? "The AI check took too long. Please try once more." : "The AI check could not be reached. Please try again.";
-    return json(res, 504, { error: message });
-  } finally {
-    clearTimeout(timeout);
+    return json(res, 504, { code: "AI_CHECK_TIMEOUT", error: message });
   }
 };

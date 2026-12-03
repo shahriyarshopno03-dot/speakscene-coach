@@ -71,3 +71,10 @@ test('Gemini requests use structured JSON and stateless storage',()=>assert(api.
 test('Vercel AI Gateway billing block is returned as an explicit actionable code',()=>assert(api.includes('code: "BILLING_REQUIRED"')&&api.includes('add a free-tier GEMINI_API_KEY')));
 test('Production inline script is updated alongside app.js',()=>assert(html.includes(app)));
 test('Frontend preserves provider error codes and displays billing/setup state',()=>assert(app.includes('v.code==="BILLING_REQUIRED"')&&app.includes('code:errorCode')));
+
+test("Gemini defaults to the lower-latency Flash-Lite model",()=>assert(api.includes('process.env.GEMINI_MODEL || "gemini-3.5-flash-lite"')));
+test("Gemini has multiple model fallbacks for temporary overload",()=>assert(api.includes('"gemini-3.6-flash"')&&api.includes('"gemini-3.8-flash"')&&api.includes("GEMINI_MODELS_BUSY")));
+test("Gemini retries transient overload, quota and server failures",()=>assert(api.includes("[429, 500, 502, 503, 504].includes(response.status)")&&api.includes("response.status === 404")));
+test("Each Gemini model attempt has a bounded timeout",()=>assert(api.includes("5_500")&&api.includes("attemptController.abort()")));
+test("No XP is awarded when every Gemini model is unavailable",()=>assert(app.includes('data.verdict==="correct"&&data.meaning_ok===true&&data.grammar_ok===true')&&api.includes("GEMINI_MODELS_BUSY")));
+test("Production inline app contains the same fallback-aware feedback as app.js",()=>assert(html.includes(app)));
