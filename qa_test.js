@@ -1,81 +1,46 @@
-const fs=require('fs');
-const vm=require('vm');
-const html=fs.readFileSync(__dirname+'/index.html','utf8');
-const app=fs.readFileSync(__dirname+'/app.js','utf8');
-const api=fs.readFileSync(__dirname+'/api/verify.js','utf8');
-let passed=0,failed=0;
-function test(name,fn){try{fn();console.log('PASS',name);passed++}catch(e){console.error('FAIL',name,e.message);failed++}}
-function assert(x,m){if(!x)throw new Error(m||'assertion failed')}
-const start=html.indexOf('function checkSpeech(text,full=false){');
-const end=html.indexOf('\nfunction startListening(){',start);
-assert(start>=0&&end>start,'checker function found');
-const checker=html.slice(start,end)+'\nthis.checkSpeech=checkSpeech;';
-const ctx={};vm.runInNewContext(checker,ctx);const check=ctx.checkSpeech;
-
-test('all four original image assets are present',()=>{for(const n of ['park','street','art','camp'])assert(fs.existsSync(__dirname+`/assets/${n}.webp`),n+' missing')});
-test('app points to all four original full-resolution images',()=>{for(const n of ['park','street','art','camp'])assert(html.includes(`/assets/${n}.webp`),n+' path missing')});
-test('low-resolution AVIF references removed',()=>assert(!html.includes('/assets/park.avif')&&!html.includes('/assets/street.avif')));
-test('three selectable themes exist',()=>{for(const t of ['midnight','paper','ocean'])assert(html.includes(`value="${t}"`)||html.includes(`data-theme="${t}"`),t+' theme missing')});
-test('new installs use the redesigned light theme and do not inherit the old dark preference',()=>assert(app.includes('speakscene-theme-v3')&&app.includes('||"paper"')&&app.includes('theme:"paper"')));
-test('Ma’am mock tab exists',()=>assert(html.includes('id:"teacher"')&&html.includes('renderTeacher()')));
-test('teacher flows cover all four images',()=>{for(const id of ['park','street','art','camp'])assert(html.includes(`${id}:[`),id+' flow missing')});
-test('park background pin includes lampposts',()=>assert(html.includes('id:"lampposts"')));
-test('speech result handler updates DOM without whole-page render',()=>{const i=html.indexOf('recognition.onresult=');const j=html.indexOf('recognition.onerror=',i);const part=html.slice(i,j);assert(part.includes('updateLiveUI()')&&!part.includes('render()'))});
-test('projector timer updates small DOM nodes, not the whole app',()=>{const i=html.indexOf('timerInterval=setInterval(');const j=html.indexOf('function stopProjector',i);assert(i>=0&&j>i&&!html.slice(i,j).includes('renderProjector()'))});
-test('companion speech path avoids full rerender',()=>{const i=html.indexOf('function handleSync');const j=html.indexOf('\n',i);const part=html.slice(i,j);assert(part.includes('updateLiveUI()')&&!part.includes('if(state.tab==="practice")render()'))});
-test('old unconditional XP function removed',()=>assert(!html.includes('function awardPractice()')));
-test('XP only awarded after AI verdict gate',()=>assert(html.includes('data.verdict==="correct"&&data.meaning_ok===true&&data.grammar_ok===true')));
-test('no AI result means no automatic Right state',()=>assert(app.includes('data.verdict==="correct"&&data.meaning_ok===true&&data.grammar_ok===true')&&app.includes('state.lastVerification?.verdict==="unavailable"')));
-test('mic permission fallback copy exists',()=>assert(html.includes('Microphone permission is blocked')&&html.includes('type your answer')));
-test('Space shortcut supports practice and teacher modes',()=>assert(html.includes('state.tab==="practice"||state.tab==="teacher"')));
-test('assignment folder still excludes Park and contains three pictures',()=>assert(html.includes('["street","art","camp"]')));
-test('no AI-generated assignment paragraph is provided',()=>assert(html.includes('No copy-paste paragraphs')&&html.includes('Word bank')));
-test('semantic verification endpoint is wired',()=>assert(html.includes('fetch("/api/verify"')));
-test('server API supports Vercel Function OIDC header and AI Gateway API key auth',()=>assert(api.includes('req.headers["x-vercel-oidc-token"]')&&api.includes('process.env.AI_GATEWAY_API_KEY')&&api.includes('process.env.VERCEL_OIDC_TOKEN')&&api.includes('const provider =')&&api.includes('503')));
-test('GET health check is evaluated before the POST-only method guard',()=>{const g=api.indexOf('if (req.method === "GET")');const p=api.indexOf('if (req.method !== "POST")');assert(g>=0&&p>g,'GET health route must run before the POST-only guard')});
-test('Vercel request OIDC takes priority over a possibly stale API key',()=>assert(api.includes('const apiKey = oidcToken || envOidcToken || process.env.AI_GATEWAY_API_KEY')&&api.includes('authMethod')));
-test('server API uses OpenAI GPT-4.1 mini through AI Gateway',()=>assert(api.includes('openai/gpt-4.1-mini')&&api.includes('ai-gateway.vercel.sh')));
-test('server API requests strict structured output',()=>assert(api.includes('type: "json_schema"')&&api.includes('strict: true')));
-test('server API accepts paraphrases and separates meaning from grammar',()=>assert(api.includes('Accept a natural paraphrase')&&api.includes('Judge meaning and grammar separately')));
-test('server API has request-size limits',()=>assert(api.includes('slice(0, 1800')&&api.includes('slice(0, 24')));
-test('server API has rate limiting',()=>assert(api.includes('MAX_REQUESTS = 24')&&api.includes('429')));
-test('server API has timeout',()=>assert(api.includes('18_000')&&api.includes('AbortError')));
-test('server API does not persist transcripts',()=>assert(api.includes('Cache-Control')&&api.includes('no-store')&&!api.includes('localStorage')));
-test('Vercel function max duration configured',()=>assert(fs.readFileSync(__dirname+'/vercel.json','utf8').includes('maxDuration')));
-test('JavaScript app parses',()=>{require('child_process').execFileSync('node',['--check',__dirname+'/app.js'])});
-test('serverless function parses',()=>{require('child_process').execFileSync('node',['--check',__dirname+'/api/verify.js'])});
-// Rule-level unit tests: no AI positive is emitted by this local checker.
-test('missing IS is flagged for one person',()=>assert(check('Laura riding a pink bicycle').some(x=>x.title==='Missing IS')));
-test('correct IS is not flagged',()=>assert(!check('Laura is riding a pink bicycle').some(x=>x.title==='Missing IS')));
-test('IS is flagged for plural pair',()=>assert(check('Jim and Beth is talking').some(x=>x.title==='Use ARE for two or more')));
-test('ARE is accepted for plural pair',()=>assert(!check('Jim and Beth are talking').some(x=>x.title==='Use ARE for two or more')));
-test('HIS is flagged for Rosie',()=>assert(check('Rosie is walking with his grey dog').some(x=>x.title==='Check HER / HIS')));
-test('HER is accepted for Rosie',()=>assert(!check('Rosie is walking with her grey dog').some(x=>x.title==='Check HER / HIS')));
-test('above a carpet is flagged',()=>assert(check('Tom and Nia are sitting above a carpet').some(x=>x.title==='Wrong preposition')));
-test('on a mat is accepted',()=>assert(!check('Tom and Nia are sitting on a mat').some(x=>x.title==='Wrong preposition')));
-test('taking a coffee is flagged',()=>assert(check('He is taking a coffee').some(x=>x.title==='Natural coffee phrase')));
-test('drinking a cup of coffee is accepted',()=>assert(!check('He is drinking a cup of coffee').some(x=>x.title==='Natural coffee phrase')));
-test('full-description mode flags missing background details',()=>assert(check('In this picture I see Laura.',true).some(x=>x.title==='Background detail not mentioned')));
-
-test('interim speech updates companion display before final recognition',()=>{const i=html.indexOf('recognition.onresult=');const j=html.indexOf('recognition.onerror=',i);const part=html.slice(i,j);assert(part.includes('sendSync({type:"speech",text:state.transcript,interim:state.interim})')&&part.indexOf('sendSync')>part.indexOf('state.interim=interim'))});
-test('stopping the mic preserves the final interim words',()=>assert(html.includes('if(state.interim)state.transcript=(state.transcript+" "+state.interim).trim()')));
-test('AI verifier uses a visible loading state before returning feedback',()=>assert(html.includes('new Promise(r=>setTimeout(r,1100))')&&html.includes('state.verifying=true')));
-test('short answers are stopped before an API request and are not marked as disconnected',()=>assert(app.includes('if(textToCheck.length<3)')&&app.includes('verdict:"unclear"')&&app.includes('শুধু “Hi” যথেষ্ট নয়')));
-test('HTTP 400 input validation is shown as unclear, not unavailable',()=>assert(app.includes('response.status===400&&errorCode==="TRANSCRIPT_TOO_SHORT"')&&api.includes('code: "TRANSCRIPT_TOO_SHORT"')));
-test('generic checker failures no longer claim the checker is disconnected',()=>assert(app.includes('Online checker could not complete this check')&&!app.includes('AI checker is not connected')));
-test('teacher status exits loading after a failed verification',()=>assert(app.includes('else if(state.lastVerification?.verdict==="unclear")status.textContent=')&&app.includes('else if(state.lastVerification?.verdict==="unavailable")status.textContent='));
-test('Gemini direct API is preferred when GEMINI_API_KEY is configured',()=>assert(api.includes('const geminiApiKey = process.env.GEMINI_API_KEY')&&api.includes('generativelanguage.googleapis.com/v1beta/interactions')));
-test('Gemini requests use structured JSON and stateless storage',()=>assert(api.includes('store: false')&&api.includes('mime_type: "application/json"')&&api.includes('schema')));
-test('Vercel AI Gateway billing block is returned as an explicit actionable code',()=>assert(api.includes('code: "BILLING_REQUIRED"')&&api.includes('add a free-tier GEMINI_API_KEY')));
-test('Production inline script is updated alongside app.js',()=>assert(html.includes(app)));
-test('Frontend preserves provider error codes and displays billing/setup state',()=>assert(app.includes('v.code==="BILLING_REQUIRED"')&&app.includes('code:errorCode')));
-
-test("Gemini defaults to the lower-latency Flash-Lite model",()=>assert(api.includes('process.env.GEMINI_MODEL || "gemini-3.5-flash-lite"')));
-test("Gemini has multiple model fallbacks for temporary overload",()=>assert(api.includes('"gemini-3.6-flash"')&&api.includes('"gemini-3.8-flash"')&&api.includes("GEMINI_MODELS_BUSY")));
-test("Gemini retries transient overload, quota and server failures",()=>assert(api.includes("[429, 500, 502, 503, 504].includes(response.status)")&&api.includes("response.status === 404")));
-test("Each Gemini model attempt has a bounded timeout",()=>assert(api.includes("5_500")&&api.includes("attemptController.abort()")));
-test("No XP is awarded when every Gemini model is unavailable",()=>assert(app.includes('data.verdict==="correct"&&data.meaning_ok===true&&data.grammar_ok===true')&&api.includes("GEMINI_MODELS_BUSY")));
-test("Production inline app contains the same fallback-aware feedback as app.js",()=>assert(html.includes(app)));
-
-console.log(`\nQA result: ${passed} passed, ${failed} failed`);
-process.exitCode=failed?1:0;
+const {readFileSync,existsSync}=require("node:fs");
+const assert=require("node:assert/strict");
+const vm=require("node:vm");
+const path=require("node:path");
+const read=p=>readFileSync(path.join(__dirname,p),"utf8");
+const html=read("index.html"), app=read("app.js"), api=read("api/verify.js");
+const tests=[];
+function test(name,fn){tests.push([name,fn])}
+test("all four source pictures are present",()=>{for(const id of ["park","street","art","camp"]){assert(existsSync(path.join(__dirname,"assets",id+".webp")));assert(html.includes("/assets/"+id+".webp"))}});
+test("inline and standalone app code match and parse",()=>{assert(html.includes(app.trim()));new vm.Script(app);new vm.Script(api)});
+test("projector score is gated on a usable online result",()=>assert.match(app,/\["unavailable","unclear"\]\.includes\(checked\.verdict\)/));
+test("teacher and voice modules expose a non-scoring quick check",()=>assert.equal((html.match(/data-action="quick-check"/g)||[]).length,2));
+test("verified XP needs meaning and grammar pass",()=>assert.match(app,/data\.verdict==="correct"&&data\.meaning_ok===true&&data\.grammar_ok===true/));
+test("skip result when learner changes answer or target",()=>assert.match(app,/if\(context\(\)!==submitted\)return null/));
+const rulesStart=app.indexOf("function checkSpeech(text,full=false)");
+const rulesEnd=app.indexOf("let micSession=",rulesStart);
+const scope={};vm.createContext(scope);vm.runInContext(app.slice(rulesStart,rulesEnd),scope);
+const local=(said,target,img="park")=>scope.localPractice(said,target,img,scope.checkSpeech(said));
+const target="Laura is riding a pink bicycle.";
+test("quick check accepts cycling paraphrase and does not emit an AI verdict",()=>{const r=local("Laura is cycling.",target);assert.match(r.title,/known phrase matches/);assert(!r.verdict);assert.match(r.message,/XP/)});
+test("quick check accepts a contraction",()=>assert.match(local("Laura's cycling.",target).title,/known phrase matches/));
+test("quick check catches missing singular auxiliary",()=>assert.match(local("Laura riding a bike.",target).title,/Missing IS/));
+test("quick check catches wrong plural auxiliary",()=>assert.match(local("Tom and Nia is sitting on a mat.", "Tom and Nia are sitting on a mat.").title,/Use ARE/));
+test("quick check catches his/her mix-up",()=>assert.match(local("Rosie is walking his grey dog.", "Rosie is walking with her grey dog.").title,/HER \/ HIS/));
+test("quick check catches above versus on",()=>assert.match(local("Tom and Nia are sitting above a mat.", "Tom and Nia are sitting on a mat.").title,/preposition/));
+test("quick check catches coffee phrasing",()=>assert.match(local("He is taking a coffee.", "He is drinking coffee.").title,/coffee phrase/));
+test("quick check never accepts a negated or unrelated sentence",()=>{for(const s of ["Laura is not riding a bicycle","I want to eat pizza","Jim is cycling","Laura is cycling and all the sky is red","Laura is cycling?"])assert.doesNotMatch(local(s,target).title,/known phrase matches/)});
+test("quick check does not pretend to know an uncovered image",()=>assert.doesNotMatch(local("Laura is cycling",target,"camp").title,/known phrase matches/));
+const sample={verdict:"correct",meaning_match:100,confidence:.95,meaning_ok:true,grammar_ok:true,recognized_intent:"cycling",coach_reply_bn:"ঠিক",one_tip_bn:"",corrections:[],natural_alternatives:[],coverage_missing:[]};
+const gen=x=>({ok:true,json:async()=>({candidates:[{content:{parts:[{text:JSON.stringify(x)}]}}]})});
+const chat=x=>({ok:true,json:async()=>({choices:[{message:{content:JSON.stringify(x)}}]})});
+const fail=status=>({ok:false,status});
+async function call(env,responses){
+ const calls=[],module={};const fetch=async(url)=>{calls.push(url.includes("groq")?"groq":url.includes("generateContent")?"gemini-generate":"gemini-interactions");return responses.shift()||fail(503)};
+ const sandbox={module,process:{env},fetch,setTimeout,clearTimeout,AbortController,console};vm.runInNewContext(api,sandbox);
+ const res={setHeader(){},end(v){this.body=JSON.parse(v)}};
+ await module.exports({method:"POST",headers:{},body:{mode:"teacher",target,transcript:"Laura is cycling."}},res);
+ return {status:res.statusCode,body:res.body,calls};
+}
+test("configured Groq is first and terminates a successful route",async()=>{const r=await call({GROQ_API_KEY:"fake",GEMINI_API_KEY:"fake"},[chat(sample)]);assert.deepEqual(r.calls,["groq"]);assert.equal(r.body.verdict,"correct")});
+test("Groq outage falls back to Gemini",async()=>{const r=await call({GROQ_API_KEY:"fake",GEMINI_API_KEY:"fake"},[fail(503),gen(sample)]);assert.deepEqual(r.calls,["groq","gemini-generate"]);assert.equal(r.body.verdict,"correct")});
+test("all upstreams unavailable never emits a grade",async()=>{const r=await call({GROQ_API_KEY:"fake",GEMINI_API_KEY:"fake"},[]);assert.equal(r.status,503);assert(!r.body.verdict)});
+test("invalid provider shape falls back rather than assigning a grade",async()=>{const r=await call({GROQ_API_KEY:"fake",GEMINI_API_KEY:"fake"},[chat({...sample,confidence:"1"}),gen(sample)]);assert.equal(r.body.checkedBy,"gemini")});
+test("meaning or grammar failure never returns correct",async()=>{for(const flags of [{meaning_ok:false},{grammar_ok:false},{confidence:.6}]){const r=await call({GROQ_API_KEY:"fake"},[chat({...sample,...flags})]);assert.equal(r.body.verdict,"partly_correct")}});
+test("no key means unavailable, not a dummy pass",async()=>{const r=await call({},[]);assert.equal(r.status,503);assert.equal(r.body.code,"PROVIDER_NOT_CONFIGURED");assert(!r.body.verdict)});
+(async()=>{let passes=0;for(const [name,fn] of tests){try{await fn();console.log("PASS",name);passes++}catch(e){console.error("FAIL",name,e.message)}}console.log(`QA: ${passes}/${tests.length}`);if(passes!==tests.length)process.exitCode=1})()

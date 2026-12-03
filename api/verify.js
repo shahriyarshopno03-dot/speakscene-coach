@@ -67,15 +67,15 @@ module.exports = async function handler(req, res) {
       ((Array.isArray(oidc) ? oidc[0] : oidc) || process.env.VERCEL_OIDC_TOKEN) : null);
   const geminiModels = [...new Set([process.env.GEMINI_MODEL || "gemini-3.5-flash-lite", "gemini-3.8-flash"])].slice(0, 2);
   const providers = [
-    ...(geminiKey ? ["gemini"] : []),
     ...(groqKey ? ["groq"] : []),
+    ...(geminiKey ? ["gemini"] : []),
     ...(gatewayKey ? ["vercel_ai_gateway"] : [])
   ];
   if (req.method === "GET") return json(res, 200, {
-    ok: true, version: "verify-failover-v4", configured: providers.length > 0,
+    ok: true, version: "verify-failover-v5", configured: providers.length > 0,
     provider: providers[0] || "none", providers,
-    model: geminiKey ? geminiModels[0] : groqKey ? "openai/gpt-oss-20b" : null,
-    fallbackModels: [...(groqKey && geminiKey ? ["openai/gpt-oss-20b"] : []), ...(geminiKey ? geminiModels.slice(1) : [])]
+    model: groqKey ? "openai/gpt-oss-20b" : geminiKey ? geminiModels[0] : null,
+    fallbackModels: [...(geminiKey ? geminiModels.slice(groqKey ? 0 : 1) : [])]
   });
   if (req.method !== "POST") return json(res, 405, { error: "Use POST for speech verification." });
   if (rateLimited(req)) return json(res, 429, { code: "RATE_LIMITED", error: "Too many checks in one minute. Wait a little and try again." });
@@ -172,9 +172,9 @@ Return concise, beginner-friendly Bangla coaching. Give one corrected simple sen
         response_format: { type: "json_schema", json_schema: { name: "speaking_verification", strict: true, schema } } }
     });
   }
-  if (geminiKey) addGemini(geminiModels[0], "generate");
   if (groqKey) addChat("groq", "openai/gpt-oss-20b", groqKey,
     "https://api.groq.com/openai/v1/chat/completions", { max_completion_tokens: 1150, reasoning_effort: "low" });
+  if (geminiKey) addGemini(geminiModels[0], "generate");
   if (gatewayKey) addChat("vercel_ai_gateway", process.env.AI_GATEWAY_MODEL || "openai/gpt-4.1-mini", gatewayKey,
     "https://ai-gateway.vercel.sh/v1/chat/completions", { max_tokens: 900 });
   if (geminiKey && geminiModels[1]) addGemini(geminiModels[1], "generate");

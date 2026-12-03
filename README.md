@@ -19,26 +19,12 @@ A static, responsive English picture-speaking coach with a Vercel serverless sem
 
 The supplied source files are 1536 pixels wide, not 16K. The app now uses those originals instead of the previous 560-pixel derivatives. AI re-generation was intentionally avoided because it could alter embedded names, object positions and details that the clickable pins must match. Upscaling to 16K would not recreate missing source detail.
 
-## AI verification setup
+## Online verification
+The production server prefers Groq's `openai/gpt-oss-20b` when `GROQ_API_KEY` is present. Existing `GEMINI_API_KEY` is used otherwise or as fallback. No key is read from the browser. To enable Groq, create a key in the Groq Console and put it in Vercel > Settings > Environment Variables > Production, then redeploy. The public GET `/api/verify` reports provider names and the verifier version, never credentials.
 
-The semantic verifier is implemented in `api/verify.js`. It calls Vercel AI Gateway with `openai/gpt-4.1-mini` and strict JSON-schema output.
+Voice Practice and Ma'am Mock also offer **Quick check · no XP**. It runs locally, checks the class's known grammar traps and certain simple Park paraphrases, and never claims a complete AI grade. An unavailable or invalid AI response never awards XP.
 
-Set this environment variable in the Vercel project for Production (and Preview/Development if needed):
-
-- `AI_GATEWAY_API_KEY` (encrypted/sensitive)
-
-If neither Vercel OIDC nor an API key is available, `/api/verify` returns HTTP 503. The UI deliberately does not mark an answer Right or award XP when the AI verifier is unavailable.
-
-The API key should be created in Vercel AI Gateway and stored only as a Vercel server-side environment variable. Do not put it in browser JavaScript or local storage. The key expiry and spend cap must be approved before creating it.
-
-## Deploy
-
-1. Connect the GitHub integration and push this folder to a repository.
-2. Import/link the repository in the existing Vercel project `speakscene-picture-coach`.
-3. Add `AI_GATEWAY_API_KEY` to the project environment.
-4. Deploy Production.
-
-`vercel.json` sets the verification function region to `bom1` (Mumbai) and gives the function a 20-second maximum duration. Static assets are delivered through Vercel's CDN.
+Production stays on the existing `speakscene-picture-coach` Vercel project. Vercel functions use the 20-second limit in `vercel.json`.
 
 ## Browser behavior
 
@@ -58,21 +44,4 @@ node --check api/verify.js
 node qa_test.js
 ```
 
-The QA script covers image assets, responsive practice flows, microphone behavior, grammar rules, AI verification gates and Gemini fallback behavior. Run `node qa_test.js` to see the current result.
-
-## AI verifier setup (recommended free-tier route)
-
-The app supports a direct Google Gemini Developer API connection so speech checks do not depend on Vercel AI Gateway billing.
-
-1. Create a Gemini API key in [Google AI Studio](https://aistudio.google.com/api-keys).
-2. In the Vercel project `speakscene-picture-coach`, open **Settings → Environment Variables**.
-3. Add `GEMINI_API_KEY` with the key value for **Production** (and Preview if desired), then save.
-4. Redeploy the latest commit. Do not paste the key into GitHub source code or the chat.
-5. The backend uses `gemini-3.5-flash-lite` by default for faster, high-throughput checks. If a model is overloaded or rate-limited, it automatically tries `gemini-3.6-flash` and `gemini-3.8-flash`. Optionally set `GEMINI_MODEL` to another model available to your API key; the backup models remain enabled.
-
-When `GEMINI_API_KEY` exists, Gemini is used first. Otherwise the app falls back to Vercel AI Gateway. The free Gemini tier has rate limits and Google states that free-tier input/output content may be used to improve its products. The app sends the speech transcript and picture facts, not raw microphone audio. Do not use the free tier for sensitive personal information.
-
-
-### Gemini availability fallback
-
-A temporary high-demand response from one Gemini model is not treated as a disconnected API key. The server now tries the configured/default model and then supported Flash backup models for temporary 429/5xx/timeout failures. It never awards XP unless a valid structured verdict passes the meaning, grammar, match and confidence gates. If all models are unavailable, the UI says so and awards no XP.
+The QA script covers source assets, browser entry point, quick grammar feedback and mocked online routing. Live provider and microphone checks are separate. Run `node qa_test.js` to see the current result.
