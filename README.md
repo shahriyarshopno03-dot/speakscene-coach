@@ -59,3 +59,15 @@ node qa_test.js
 ```
 
 The QA script currently reports 43 passing assertions.
+
+## AI verifier setup (recommended free-tier route)
+
+The app supports a direct Google Gemini Developer API connection so speech checks do not depend on Vercel AI Gateway billing.
+
+1. Create a Gemini API key in [Google AI Studio](https://aistudio.google.com/api-keys).
+2. In the Vercel project `speakscene-picture-coach`, open **Settings → Environment Variables**.
+3. Add `GEMINI_API_KEY` with the key value for **Production** (and Preview if desired), then save.
+4. Redeploy the latest commit. Do not paste the key into GitHub source code or the chat.
+5. The backend uses `gemini-3.8-flash` by default. Optionally set `GEMINI_MODEL` to another model available to your API key.
+
+When `GEMINI_API_KEY` exists, Gemini is used first. Otherwise the app falls back to Vercel AI Gateway. The free Gemini tier has rate limits and Google states that free-tier input/output content may be used to improve its products. The app sends the speech transcript and picture facts, not raw microphone audio. Do not use the free tier for sensitive personal information.

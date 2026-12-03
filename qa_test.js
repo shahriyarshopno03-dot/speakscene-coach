@@ -66,3 +66,8 @@ test('short answers are stopped before an API request and are not marked as disc
 test('HTTP 400 input validation is shown as unclear, not unavailable',()=>assert(app.includes('if(response.status===400){data={verdict:"unclear"')&&api.includes('code: "TRANSCRIPT_TOO_SHORT"')));
 test('generic checker failures no longer claim the checker is disconnected',()=>assert(app.includes('Online checker could not complete this check')&&!app.includes('AI checker is not connected')));
 test('teacher status exits loading after a failed verification',()=>assert(app.includes('else if(state.lastVerification?.verdict==="unclear")status.textContent=')&&app.includes('else if(state.lastVerification?.verdict==="unavailable")status.textContent='));
+test('Gemini direct API is preferred when GEMINI_API_KEY is configured',()=>assert(api.includes('const geminiApiKey = process.env.GEMINI_API_KEY')&&api.includes('generativelanguage.googleapis.com/v1beta/interactions')));
+test('Gemini requests use structured JSON and stateless storage',()=>assert(api.includes('store: false')&&api.includes('mime_type: "application/json"')&&api.includes('schema')));
+test('Vercel AI Gateway billing block is returned as an explicit actionable code',()=>assert(api.includes('code: "BILLING_REQUIRED"')&&api.includes('add a free-tier GEMINI_API_KEY')));
+test('Production inline script is updated alongside app.js',()=>assert(html.includes(app)));
+test('Frontend preserves provider error codes and displays billing/setup state',()=>assert(app.includes('v.code==="BILLING_REQUIRED"')&&app.includes('code:errorCode')));

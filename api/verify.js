@@ -65,16 +65,17 @@ module.exports = async function handler(req, res) {
   // Prefer Vercel's short-lived request OIDC token on deployed functions.
   // A stale AI_GATEWAY_API_KEY must not override a valid automatically issued OIDC token.
   const envOidcToken = process.env.VERCEL_OIDC_TOKEN;
+  const geminiApiKey = process.env.GEMINI_API_KEY;
   const apiKey = oidcToken || envOidcToken || process.env.AI_GATEWAY_API_KEY;
-  const authMethod = oidcToken ? "vercel_oidc_header" : envOidcToken ? "vercel_oidc_env" : process.env.AI_GATEWAY_API_KEY ? "api_key" : "missing";
-
-  // Safe health check: report credential presence and method only; never return the token.
-  if (req.method === "GET") {
-    return json(res, 200, { ok: true, gatewayAuth: apiKey ? "available" : "missing", authMethod });
-  }
+  const authMethod = geminiApiKey ? "gemini_api_key" : oidcToken ? "vercel_oidc_header" : envOidcToken ? "vercel_oidc_env" : process.env.AI_GATEWAY_API_KEY ? "api_key" : "missing";
+  const provider = geminiApiKey ? "gemini" : apiKey ? "vercel_ai_gateway" : "none";
+  if (req.method === "GET") return json(res, 200, {
+    ok: true, configured: provider !== "none", provider, authMethod,
+    model: geminiApiKey ? (process.env.GEMINI_MODEL || "gemini-3.8-flash") : (process.env.AI_GATEWAY_MODEL || "openai/gpt-4.1-mini")
+  });
   if (req.method !== "POST") return json(res, 405, { error: "Use POST for speech verification." });
-  if (rateLimited(req)) return json(res, 429, { error: "Too many checks in one minute. Wait a little and try again." });
-  if (!apiKey) return json(res, 503, { error: "AI Gateway authentication is missing. Vercel OIDC or AI_GATEWAY_API_KEY is required." });
+  if (rateLimited(req)) return json(res, 429, { code: "RATE_LIMITED", error: "Too many checks in one minute. Wait a little and try again." });
+  if (!geminiApiKey && !apiKey) return json(res, 503, { code: "PROVIDER_NOT_CONFIGURED", error: "The AI checker is not configured yet. Add GEMINI_API_KEY in Vercel Environment Variables, or configure a paid AI Gateway provider." });
 
   let body = req.body;
   if (typeof body === "string") {
@@ -141,33 +142,53 @@ Return concise, beginner-friendly Bangla coaching. Give one corrected simple sen
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 18_000);
   try {
-    const response = await fetch("https://ai-gateway.vercel.sh/v1/chat/completions", {
-      method: "POST",
-      headers: {
-        "Authorization": `Bearer ${apiKey}`,
-        "Content-Type": "application/json"
-      },
-      signal: controller.signal,
-      body: JSON.stringify({
-        model: "openai/gpt-4.1-mini",
-        temperature: 0.1,
-        max_tokens: 900,
-        response_format: {
-          type: "json_schema",
-          json_schema: { name: "speaking_verification", strict: true, schema }
-        },
-        messages: [
-          { role: "system", content: system },
-          { role: "user", content: JSON.stringify(user) }
-        ]
-      })
-    });
-    const payload = await response.json().catch(() => ({}));
-    if (!response.ok) {
-      const detail = payload?.error?.message || "The AI verification service returned an error.";
-      return json(res, 502, { error: detail.slice(0, 260) });
+    let response, payload, raw;
+    if (geminiApiKey) {
+      response = await fetch("https://generativelanguage.googleapis.com/v1beta/interactions", {
+        method: "POST",
+        headers: { "x-goog-api-key": geminiApiKey, "Content-Type": "application/json" },
+        signal: controller.signal,
+        body: JSON.stringify({
+          model: process.env.GEMINI_MODEL || "gemini-3.8-flash",
+          input: JSON.stringify(user),
+          system_instruction: system,
+          store: false,
+          response_format: { type: "text", mime_type: "application/json", schema }
+        })
+      });
+      payload = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        const detail = payload?.error?.message || "Gemini API returned an error.";
+        const code = response.status === 429 ? "GEMINI_RATE_LIMITED" :
+          (response.status === 401 || response.status === 403) ? "GEMINI_AUTH_FAILED" :
+          response.status === 400 ? "GEMINI_REQUEST_REJECTED" : "GEMINI_PROVIDER_ERROR";
+        return json(res, response.status === 429 ? 429 : (response.status === 401 || response.status === 403) ? 503 : 502, { code, error: detail.slice(0, 260) });
+      }
+      raw = payload?.output_text || payload?.steps?.filter(step => step?.type === "model_output")
+        .flatMap(step => step?.content || []).find(part => part?.type === "text")?.text;
+    } else {
+      response = await fetch("https://ai-gateway.vercel.sh/v1/chat/completions", {
+        method: "POST",
+        headers: { "Authorization": `Bearer ${apiKey}`, "Content-Type": "application/json" },
+        signal: controller.signal,
+        body: JSON.stringify({
+          model: process.env.AI_GATEWAY_MODEL || "openai/gpt-4.1-mini",
+          temperature: 0.1, max_tokens: 900,
+          response_format: { type: "json_schema", json_schema: { name: "speaking_verification", strict: true, schema } },
+          messages: [{ role: "system", content: system }, { role: "user", content: JSON.stringify(user) }]
+        })
+      });
+      payload = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        const detail = payload?.error?.message || "The AI verification service returned an error.";
+        const lower = detail.toLowerCase();
+        if (lower.includes("credit card") || lower.includes("free ai gateway credit") || lower.includes("add a credit card")) {
+          return json(res, 402, { code: "BILLING_REQUIRED", error: "Vercel AI Gateway is blocking requests until a credit card is added. To avoid that billing step, add a free-tier GEMINI_API_KEY to this Vercel project instead." });
+        }
+        return json(res, response.status === 429 ? 429 : 502, { code: response.status === 429 ? "RATE_LIMITED" : "AI_GATEWAY_ERROR", error: detail.slice(0, 260) });
+      }
+      raw = payload?.choices?.[0]?.message?.content;
     }
-    const raw = payload?.choices?.[0]?.message?.content;
     if (!raw) return json(res, 502, { error: "The AI checker returned an empty answer." });
     let result;
     try { result = JSON.parse(raw); } catch { return json(res, 502, { error: "The AI checker returned an invalid structured result." }); }
