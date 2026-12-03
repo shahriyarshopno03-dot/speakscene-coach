@@ -33,6 +33,7 @@ test('no AI-generated assignment paragraph is provided',()=>assert(html.includes
 test('semantic verification endpoint is wired',()=>assert(html.includes('fetch("/api/verify"')));
 test('server API supports Vercel Function OIDC header and AI Gateway API key auth',()=>assert(api.includes('req.headers["x-vercel-oidc-token"]')&&api.includes('process.env.AI_GATEWAY_API_KEY')&&api.includes('process.env.VERCEL_OIDC_TOKEN')&&api.includes('gatewayAuth')&&api.includes('503')));
 test('GET health check is evaluated before the POST-only method guard',()=>{const g=api.indexOf('if (req.method === "GET")');const p=api.indexOf('if (req.method !== "POST")');assert(g>=0&&p>g,'GET health route must run before the POST-only guard')});
+test('Vercel request OIDC takes priority over a possibly stale API key',()=>assert(api.includes('const apiKey = oidcToken || envOidcToken || process.env.AI_GATEWAY_API_KEY')&&api.includes('authMethod')));
 test('server API uses OpenAI GPT-4.1 mini through AI Gateway',()=>assert(api.includes('openai/gpt-4.1-mini')&&api.includes('ai-gateway.vercel.sh')));
 test('server API requests strict structured output',()=>assert(api.includes('type: "json_schema"')&&api.includes('strict: true')));
 test('server API accepts paraphrases and separates meaning from grammar',()=>assert(api.includes('Accept a natural paraphrase')&&api.includes('Judge meaning and grammar separately')));
